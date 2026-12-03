@@ -247,36 +247,6 @@ contains
   end subroutine sample_cluster_label
 
   !------------------------------------------------------------------
-  ! Draw the parent cluster mass label of a SF event from a lognormal
-  ! centred on Mcl_char (number-weighted CMF of the event). The draw is
-  ! mass-weighted, which for a lognormal shifts ln(centre) by sigma^2.
-  ! Independent of the event budget M_sf. All masses in Msun.
-  !------------------------------------------------------------------
-  subroutine sample_cluster_label_lognormal(Mcl_char, sigma_lnM, mmin, mmax, seed, mcl)
-    use random
-    real(dp), intent(in)    :: Mcl_char, sigma_lnM, mmin, mmax
-    integer,  intent(inout) :: seed(IRandNumSize)
-    real(dp), intent(out)   :: mcl
-
-    real(kind=8) :: RandNum1, RandNum2, v1, v2, rsq, fac, GaussNum
-
-    rsq = 0.0d0
-    do while(rsq.ge.1.0d0 .or. rsq.le.0.0d0)
-      call ranf(seed, RandNum1)
-      call ranf(seed, RandNum2)
-      v1  = 2.0d0*RandNum1 - 1.0d0
-      v2  = 2.0d0*RandNum2 - 1.0d0
-      rsq = v1**2 + v2**2
-    end do
-    fac      = sqrt(-2.0d0*log(rsq)/rsq)
-    GaussNum = v2*fac
-
-    mcl = exp(log(max(Mcl_char, 1.0d-30)) + sigma_lnM**2 + sigma_lnM*dble(GaussNum))
-    mcl = min(max(mcl, mmin), mmax)
-
-  end subroutine sample_cluster_label_lognormal
-
-  !------------------------------------------------------------------
   ! Decompose a SF event into clusters from CMF (dN/dM ~ M^{-2}).
   ! Environment-dependent caps privilege massive clusters at high Mj:
   !   mmin_eff = max(mmin0, mmin0*(Mj/Mj_ref)^delta)
@@ -343,17 +313,20 @@ contains
   ! Mcl_char and sigma_lnM are precomputed per SF event (see starform2,
   ! sf_model=1 branch) from the same multi-ff sigs/scrit already used
   ! for the star formation rate.
-  ! Mass is exactly conserved: remainder added to last cluster.
+  ! Each draw is one cluster (one star particle). A draw larger than the
+  ! remaining budget is formed whole with probability M_rem/mcl, so the
+  ! expected mass formed is M_event and cluster masses are not capped by
+  ! the per-step budget; n_cl=0 is possible. Draws are capped by the gas
+  ! available in the cell, M_avail (90% depletion limit).
   ! mmin/mmax bound both the sampling center Mcl_char and every draw,
   ! matching the caps already enforced by sample_cmf_clusters (and the
   ! range the eta_sn_cluster IMF table is built over).
-  ! If M_event < mmin, returns one cluster with the full mass.
   ! All masses in Msun.
   !------------------------------------------------------------------
   subroutine sample_lognormal_clusters(M_event, Mcl_char, sigma_lnM, mmin, mmax, &
-                                        seed, cluster_masses, n_cl)
+                                        M_avail, seed, cluster_masses, n_cl)
     use random
-    real(dp), intent(in)    :: M_event, Mcl_char, sigma_lnM, mmin, mmax
+    real(dp), intent(in)    :: M_event, Mcl_char, sigma_lnM, mmin, mmax, M_avail
     integer,  intent(inout) :: seed(IRandNumSize)
     real(dp), intent(out)   :: cluster_masses(max_clusters_per_event)
     integer,  intent(out)   :: n_cl
@@ -366,7 +339,7 @@ contains
     n_cl  = 0
     M_rem = M_event
 
-    do while(M_rem >= mmin .and. n_cl < max_clusters_per_event)
+    do while(M_rem > 0.0d0 .and. n_cl < max_clusters_per_event)
       ! Box-Muller, inlined from random::gaussdev but without its module-level
       ! cache (IGauss/GaussBak): that cache lives outside seed(:), so it is not
       ! restored by the CbC pre-pass's phase-1/phase-2 seed replay and desyncs
@@ -385,21 +358,23 @@ contains
 
       mcl = exp(lnMcl_char + sigma_lnM*dble(GaussNum))
       mcl = min(max(mcl, mmin), mmax)
-      mcl = min(mcl, M_rem)
+      ! Gas left in the cell under the 90% depletion limit
+      mcl = min(mcl, M_avail - (M_event - M_rem))
+      ! Cluster larger than the remaining budget: formed whole with probability
+      ! M_rem/mcl, so the expected mass formed is still M_event
+      if(mcl > M_rem) then
+        call ranf(seed, RandNum1)
+        if(RandNum1 < M_rem/mcl) then
+          n_cl = n_cl + 1
+          cluster_masses(n_cl) = mcl
+        endif
+        exit
+      endif
 
       n_cl = n_cl + 1
       cluster_masses(n_cl) = mcl
       M_rem = M_rem - mcl
     end do
-
-    ! Exact mass conservation: remainder into last cluster
-    if(n_cl > 0) then
-      cluster_masses(n_cl) = cluster_masses(n_cl) + M_rem
-    else
-      ! M_event below mmin: single cluster with full mass
-      n_cl = 1
-      cluster_masses(1) = M_event
-    end if
 
   end subroutine sample_lognormal_clusters
 

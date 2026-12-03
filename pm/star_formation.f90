@@ -355,15 +355,14 @@ subroutine star_formation(ilevel)
             ! grid regardless of local density/turbulence
             M_sf_msun  = cbc_mgas_buf(ind_cell(i)) * scale_msun
             if(trim(sf_cluster_kernel)=='lognormal') then
-              ! Mcl_char = epsilon*M_sf, epsilon=min(Mfrag/M_sf,1): cap the
-              ! turbulence-derived fragment scale (cbc_mclchar_buf, computed
-              ! in starform2 before M_sf is known) by this event's own mass
-              ! budget (see doc/cbc_cluster_sampling_notes.tex)
-              Mj_msun      = min(cbc_mclchar_buf(ind_cell(i)), M_sf_msun)
+              ! Centre not capped by M_sf: clusters larger than the budget
+              ! form stochastically (see sample_lognormal_clusters)
+              Mj_msun      = cbc_mclchar_buf(ind_cell(i))
               sigma_lnM_ev = cbc_sigmalnm_buf(ind_cell(i))
               Rchar_ev     = cbc_rchar_buf(ind_cell(i))
               call sample_lognormal_clusters(M_sf_msun, Mj_msun, &
                    cbc_sigmalnm_buf(ind_cell(i)), sf_cluster_mmin, sf_cluster_mmax, &
+                   0.9d0*uold(ind_cell(i),1)*vol_loc*scale_msun, &
                    localseed, tmp_cluster_masses, n_cl_tmp)
             else
               d_cgs      = uold(ind_cell(i),1) * scale_d
@@ -426,6 +425,7 @@ subroutine star_formation(ilevel)
       if(trim(sf_cluster_kernel)=='lognormal') then
         call sample_lognormal_clusters(M_sf_msun, cbc_Mjsun(iev), &
              cbc_sigmalnm_buf(cbc_cell(iev)), sf_cluster_mmin, sf_cluster_mmax, &
+             0.9d0*uold(cbc_cell(iev),1)*vol_loc*scale_msun, &
              localseed, tmp_cluster_masses, n_cl_tmp)
       else
         call sample_cmf_clusters(M_sf_msun, cbc_Mjsun(iev), sf_cluster_mmin, &
@@ -436,20 +436,11 @@ subroutine star_formation(ilevel)
       ioff_cbc = ioff_cbc + n_cl_tmp
     end do
     cbc_offset(nevents_cbc+1) = ioff_cbc
-    ! Parent cluster mass label per event, drawn after the Phase 2 replay
-    ! so the cluster-mass draws above stay identical. Lognormal kernel:
-    ! centred on the uncapped eps_cl*M_core (cbc_Mjsun holds min(.,M_sf))
+    ! Parent cluster mass label per event (cmf kernel only), drawn after the
+    ! Phase 2 replay so the cluster-mass draws above stay identical. Lognormal
+    ! kernel: no label, every particle is its own cluster (cbc_mcl=0)
     cbc_mcl = 0.0d0
-    if(trim(sf_cluster_kernel)=='lognormal') then
-      do iev = 1, nevents_cbc
-        call sample_cluster_label_lognormal(cbc_mclchar_buf(cbc_cell(iev)), &
-             cbc_sigmalnm_buf(cbc_cell(iev)), sf_cluster_mmin, sf_cluster_mmax, &
-             localseed, cbc_mcl(iev))
-        ! Centre below the budget: the event is split into cluster-sized
-        ! particles, so each particle is its own cluster (label = own mass)
-        if(cbc_mclchar_buf(cbc_cell(iev)) < cbc_Msf(iev)) cbc_mcl(iev) = 0.0d0
-      end do
-    else
+    if(trim(sf_cluster_kernel)/='lognormal') then
       do iev = 1, nevents_cbc
         call sample_cluster_label(cbc_Mjsun(iev), sf_cluster_mmin, sf_cluster_mmax, &
              sf_cluster_fcap, sf_cluster_mJref, sf_cluster_delta, localseed, cbc_mcl(iev))
@@ -778,7 +769,7 @@ subroutine star_formation(ilevel)
   !------------------------------------------------------------------
   ! CbC serial creation: spawn one particle per cluster
   !------------------------------------------------------------------
-  if(sf_cluster_sampling .and. ntot_cbc > 0) then
+  if(sf_cluster_sampling .and. nevents_cbc > 0) then
     do iev = 1, nevents_cbc
       ! Cluster id = id of the first star particle of the event (label regime)
       clid_cbc = dble(index_star + 1)
@@ -840,10 +831,10 @@ subroutine star_formation(ilevel)
           write(ilun,'(A1)') ' '
         endif
       end do
-      ! Gas depletion: deplete the continuous M_sf actually used to sample
-      ! this event's clusters (cbc_Msf), not the quantized n*mstar
+      ! Gas depletion: deplete the mass of the clusters actually formed in
+      ! this event (zero, M_sf, or more than M_sf for a stochastic cluster)
       d = uold(cbc_cell(iev),1)
-      dstar_cbc = (cbc_Msf(iev)/scale_msun)/vol_loc
+      dstar_cbc = (sum(cbc_mass_buf(cbc_offset(iev):cbc_offset(iev+1)-1))/scale_msun)/vol_loc
       if(.not. mechanical_feedback) then
         uold(cbc_cell(iev),1) = max(d - dstar_cbc*(1.0d0+f_w), 0.5d0*d)
       else
