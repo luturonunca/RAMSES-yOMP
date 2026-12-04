@@ -270,6 +270,15 @@ subroutine backup_part(filename, filename_desc)
            end if
         end do
         call generic_dump("cluster_id", ivar, xdp, unit_out, dump_info, unit_info)
+        ! Write CbC clump alpha_vir at first link
+        ipart=0
+        do i=1,npartmax
+           if(levelp(i)>0)then
+              ipart=ipart+1
+              xdp(ipart)=st_avcl_tp(i)
+           end if
+        end do
+        call generic_dump("cluster_avir", ivar, xdp, unit_out, dump_info, unit_info)
      endif
 
      deallocate(xdp)

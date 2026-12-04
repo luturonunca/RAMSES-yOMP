@@ -84,6 +84,7 @@ module pm_commons
   real(dp),allocatable,dimension(:)  ::st_imfs_tp ! CbC high-mass IMF slope at birth
   real(dp),allocatable,dimension(:)  ::st_mcl_tp  ! CbC parent cluster mass label [Msun]
   real(dp),allocatable,dimension(:)  ::st_clid_tp ! CbC parent cluster id
+  real(dp),allocatable,dimension(:)  ::st_avcl_tp ! CbC clump alpha_vir at first link
 !  real(dp),allocatable,dimension(:)  ::st_n_sn  ! Gas density at SN epoch            !SD
 !  real(dp),allocatable,dimension(:)  ::st_e_sn  ! SN energy injected                 !SD
 

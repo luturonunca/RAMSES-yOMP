@@ -1934,7 +1934,9 @@ subroutine link_cbc_clusters
   ! open (born less than sf_cluster_window ago). Cluster ids are founder idp,
   ! so the smallest id is the oldest cluster. The cluster mass (sum of member
   ! initial masses) is written to st_mcl_tp of the members that have not
-  ! exploded yet, from which eta_sn is read at SN time.
+  ! exploded yet, from which eta_sn is read at SN time. The clump alpha_vir
+  ! (2K/|W|, kinetic only; -1 if W>=0) is written once to st_avcl_tp, the
+  ! first time a star is found in a clump.
   !---------------------------------------------------------------------------
   use amr_commons
   use clfind_commons
@@ -2078,6 +2080,13 @@ subroutine link_cbc_clusters
   relevance_threshold=relevance_threshold_save
   saddle_threshold=saddle_threshold_save
 
+  ! Clump virial terms (kinetic_support, grav_term), as for sink formation
+  call compute_clump_properties_round2
+#ifndef WITHOUTMPI
+  call boundary_peak_dp(kinetic_support)
+  call boundary_peak_dp(grav_term)
+#endif
+
   !---------------------------------------------------------------------------
   ! Each clump votes for the oldest open cluster among the stars inside it
   !---------------------------------------------------------------------------
@@ -2147,6 +2156,14 @@ subroutine link_cbc_clusters
      iu=umap(uidx(ioft+j))
      st_clid_tp(i)=uclid(iu)
      if(tp(i)>=tyoung) st_mcl_tp(i)=mcl(iu)*scale_msun
+     ! Clump alpha_vir (kinetic only) the first time the star sits in a clump
+     if(ppeak(j)>0 .and. st_avcl_tp(i)==0d0)then
+        if(grav_term(ppeak(j))<0d0)then
+           st_avcl_tp(i)=kinetic_support(ppeak(j))/abs(grav_term(ppeak(j)))
+        else
+           st_avcl_tp(i)=-1d0
+        endif
+     endif
   end do
 
   ! Deallocate clump finder arrays, as clump_finder does without keep_alive

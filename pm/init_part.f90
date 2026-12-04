@@ -148,6 +148,8 @@
         st_mcl_tp=0.0
         allocate(st_clid_tp(npartmax))
         st_clid_tp=0.0
+        allocate(st_avcl_tp(npartmax))
+        st_avcl_tp=0.0
      endif
      if(metal)then
         allocate(zp(npartmax))
@@ -310,6 +312,9 @@
            ! Read CbC parent cluster id
            read(ilun)xdp
            st_clid_tp(1:npart2) = xdp
+           ! Read CbC clump alpha_vir at first link
+           read(ilun)xdp
+           st_avcl_tp(1:npart2) = xdp
         endif
         if(use_initial_mass .and. sf_cluster_sampling)then
            if(any(is_star(typep(1:npart2)) .and. mp0(1:npart2)<=0d0))then
