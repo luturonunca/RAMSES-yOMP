@@ -1926,5 +1926,246 @@ end subroutine output_part_clump_id
 !########################################
 !########################################
 !########################################
+subroutine link_cbc_clusters
+  !---------------------------------------------------------------------------
+  ! Group CbC star particles into clusters by gas clumps (sf_cluster_clump).
+  ! Called once per coarse step. The clump finder runs on the gas with its own
+  ! threshold; young stars in the same clump join the oldest cluster still
+  ! open (born less than sf_cluster_window ago). Cluster ids are founder idp,
+  ! so the smallest id is the oldest cluster. The cluster mass (sum of member
+  ! initial masses) is written to st_mcl_tp of the members that have not
+  ! exploded yet, from which eta_sn is read at SN time.
+  !---------------------------------------------------------------------------
+  use amr_commons
+  use clfind_commons
+  use pm_commons
+  use mpi_mod
+  implicit none
+#ifndef WITHOUTMPI
+  integer::info
+  integer,dimension(1:ncpu)::nloc_cpu,oft_cpu
+#endif
+  integer::ivar_clump_save
+  real(dp)::density_threshold_save,relevance_threshold_save,saddle_threshold_save
+  real(dp)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v,scale_msun,scale_myr
+  real(dp)::current_time,window,tkeep,topen,tyoung
+  real(dp),parameter::myr2s=3.1536000d+13
+  integer::i,j,k,nloc,ioft,ntot_cl,nu,iu
+  integer::itestcell,ind,grid,ipart,this_part,global_peak_id,peak_nr
+  integer::ii,jj,kk,part_cell_ind
+  integer,allocatable,dimension(:)::jloc,iloc,ppeak,order,uidx,umap,umap_loc
+  real(dp),allocatable,dimension(:)::clid_loc,clid_all,uclid
+  real(dp),allocatable,dimension(:)::mcl,mcl_loc,tbcl,tbcl_loc,peak_u
+
+  if(.not.sf_cluster_sampling)then
+     if(myid==1) write(*,*) 'sf_cluster_clump requires sf_cluster_sampling -- STOP'
+     call clean_stop
+  endif
+
+  call units(scale_l,scale_t,scale_d,scale_v,scale_nH,scale_T2)
+  scale_msun = scale_l**3*scale_d/1.989d33
+
+  window = sf_cluster_window
+  if(window < 0d0) window = t_sne
+  if(use_proper_time)then
+     scale_myr    = myr2s/(scale_t/aexp**2)
+     current_time = texp
+  else
+     scale_myr    = myr2s/scale_t
+     current_time = t
+  endif
+  ! Members of a cluster are born within the window of its founder, so stars
+  ! younger than t_sne+window hold every member of any cluster with a star
+  ! that has not exploded yet (younger than t_sne)
+  tkeep  = current_time - (t_sne+window)*scale_myr
+  tyoung = current_time - t_sne*scale_myr
+  topen  = current_time - window*scale_myr
+
+  !---------------------------------------------------------------------------
+  ! Cluster registry: local stars younger than t_sne+window
+  !---------------------------------------------------------------------------
+  allocate(jloc(1:npartmax))
+  jloc=0
+  nloc=0
+  do i=1,npartmax
+     if(levelp(i)>0)then
+        if(is_star(typep(i)) .and. tp(i)>=tkeep .and. st_clid_tp(i)>0d0)then
+           nloc=nloc+1
+           jloc(i)=nloc
+        endif
+     endif
+  end do
+  allocate(iloc(1:max(nloc,1)),clid_loc(1:max(nloc,1)))
+  do i=1,npartmax
+     if(jloc(i)>0)then
+        iloc(jloc(i))=i
+        clid_loc(jloc(i))=st_clid_tp(i)
+     endif
+  end do
+
+#ifndef WITHOUTMPI
+  call MPI_ALLGATHER(nloc,1,MPI_INTEGER,nloc_cpu,1,MPI_INTEGER,MPI_COMM_WORLD,info)
+  oft_cpu(1)=0
+  do k=2,ncpu
+     oft_cpu(k)=oft_cpu(k-1)+nloc_cpu(k-1)
+  end do
+  ntot_cl=oft_cpu(ncpu)+nloc_cpu(ncpu)
+  ioft=oft_cpu(myid)
+#else
+  ntot_cl=nloc
+  ioft=0
+#endif
+
+  if(ntot_cl==0)then
+     deallocate(jloc,iloc,clid_loc)
+     return
+  endif
+
+  allocate(clid_all(1:ntot_cl),order(1:ntot_cl),uidx(1:ntot_cl),uclid(1:ntot_cl))
+#ifndef WITHOUTMPI
+  call MPI_ALLGATHERV(clid_loc,nloc,MPI_DOUBLE_PRECISION, &
+       & clid_all,nloc_cpu,oft_cpu,MPI_DOUBLE_PRECISION,MPI_COMM_WORLD,info)
+#else
+  clid_all(1:nloc)=clid_loc(1:nloc)
+#endif
+
+  ! Unique cluster ids in ascending order (oldest cluster first); uidx gives
+  ! the unique index of each gathered entry, entry ioft+j is local star j
+  call quick_sort_dp(clid_all,order,ntot_cl)
+  nu=0
+  do k=1,ntot_cl
+     if(k==1)then
+        nu=1
+        uclid(nu)=clid_all(k)
+     else if(clid_all(k)/=clid_all(k-1))then
+        nu=nu+1
+        uclid(nu)=clid_all(k)
+     endif
+     uidx(order(k))=nu
+  end do
+
+  ! Cluster mass (sum of member initial masses) and birth time (founder)
+  allocate(mcl(1:nu),mcl_loc(1:nu),tbcl(1:nu),tbcl_loc(1:nu))
+  mcl_loc=0d0
+  tbcl_loc=huge(1d0)
+  do j=1,nloc
+     iu=uidx(ioft+j)
+     mcl_loc(iu)=mcl_loc(iu)+mp0(iloc(j))
+     tbcl_loc(iu)=min(tbcl_loc(iu),tp(iloc(j)))
+  end do
+#ifndef WITHOUTMPI
+  call MPI_ALLREDUCE(mcl_loc,mcl,nu,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,info)
+  call MPI_ALLREDUCE(tbcl_loc,tbcl,nu,MPI_DOUBLE_PRECISION,MPI_MIN,MPI_COMM_WORLD,info)
+#else
+  mcl=mcl_loc
+  tbcl=tbcl_loc
+#endif
+
+  !---------------------------------------------------------------------------
+  ! Clump finder on the gas, with its own parameters (halo finding untouched)
+  !---------------------------------------------------------------------------
+  ivar_clump_save=ivar_clump
+  density_threshold_save=density_threshold
+  relevance_threshold_save=relevance_threshold
+  saddle_threshold_save=saddle_threshold
+  ivar_clump=1
+  density_threshold=sf_cluster_clump_nthr/scale_nH
+  relevance_threshold=sf_cluster_clump_relevance
+  saddle_threshold=-1d0
+  call clump_finder(.false.,.true.)
+  ivar_clump=ivar_clump_save
+  density_threshold=density_threshold_save
+  relevance_threshold=relevance_threshold_save
+  saddle_threshold=saddle_threshold_save
+
+  !---------------------------------------------------------------------------
+  ! Each clump votes for the oldest open cluster among the stars inside it
+  !---------------------------------------------------------------------------
+  allocate(ppeak(1:max(nloc,1)),peak_u(1:npeaks_max))
+  ppeak=0
+  peak_u=dble(nu+1)
+  do itestcell=1,ntest
+     global_peak_id=flag2(icellp(itestcell))
+     if(global_peak_id/=0)then
+        call get_local_peak_id(global_peak_id,peak_nr)
+        ind=(icellp(itestcell)-ncoarse-1)/ngridmax+1   ! get cell position
+        grid=icellp(itestcell)-ncoarse-(ind-1)*ngridmax ! get grid index
+        this_part=headp(grid)
+        do ipart=1,numbp(grid)
+           ii=0
+           jj=0
+           kk=0
+           if(xg(grid,1)-xp(this_part,1)/boxlen+(nx-1)/2.0 .le. 0) ii=1
+           if(xg(grid,2)-xp(this_part,2)/boxlen+(ny-1)/2.0 .le. 0) jj=1
+           if(xg(grid,3)-xp(this_part,3)/boxlen+(nz-1)/2.0 .le. 0) kk=1
+           part_cell_ind=ii+2*jj+4*kk+1
+           if(part_cell_ind==ind .and. jloc(this_part)>0)then
+              iu=uidx(ioft+jloc(this_part))
+              if(tbcl(iu)>=topen)then
+                 ppeak(jloc(this_part))=peak_nr
+                 peak_u(peak_nr)=min(peak_u(peak_nr),dble(iu))
+              endif
+           endif
+           this_part=nextp(this_part)
+        end do
+     endif
+  end do
+#ifndef WITHOUTMPI
+  call virtual_peak_dp(peak_u,'min')
+  call boundary_peak_dp(peak_u)
+#endif
+
+  ! Open clusters with a star in a clump join the clump's oldest open cluster
+  allocate(umap(1:nu),umap_loc(1:nu))
+  do iu=1,nu
+     umap_loc(iu)=iu
+  end do
+  do j=1,nloc
+     if(ppeak(j)>0)then
+        iu=uidx(ioft+j)
+        umap_loc(iu)=min(umap_loc(iu),int(peak_u(ppeak(j))))
+     endif
+  end do
+#ifndef WITHOUTMPI
+  call MPI_ALLREDUCE(umap_loc,umap,nu,MPI_INTEGER,MPI_MIN,MPI_COMM_WORLD,info)
+#else
+  umap=umap_loc
+#endif
+  ! Resolve chains: umap(iu)<=iu, so targets are already resolved in this order
+  do iu=1,nu
+     umap(iu)=umap(umap(iu))
+  end do
+  mcl_loc=0d0
+  do iu=1,nu
+     mcl_loc(umap(iu))=mcl_loc(umap(iu))+mcl(iu)
+  end do
+  mcl=mcl_loc
+
+  ! Relabel members and give the grouped mass to stars not exploded yet
+  do j=1,nloc
+     i=iloc(j)
+     iu=umap(uidx(ioft+j))
+     st_clid_tp(i)=uclid(iu)
+     if(tp(i)>=tyoung) st_mcl_tp(i)=mcl(iu)*scale_msun
+  end do
+
+  ! Deallocate clump finder arrays, as clump_finder does without keep_alive
+  deallocate(npeaks_per_cpu)
+  deallocate(ipeak_start)
+  if (ntest>0)then
+     deallocate(icellp)
+     deallocate(levp)
+     deallocate(testp_sort)
+     deallocate(imaxp)
+  endif
+  call deallocate_all
+
+  deallocate(jloc,iloc,clid_loc,clid_all,order,uidx,uclid)
+  deallocate(mcl,mcl_loc,tbcl,tbcl_loc,ppeak,peak_u,umap,umap_loc)
+
+end subroutine link_cbc_clusters
+!########################################
+!########################################
+!########################################
 
 #endif

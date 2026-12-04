@@ -212,6 +212,13 @@ recursive subroutine amr_step(ilevel,icount)
                                call timer('sinks - create','start')
         call create_sink
      end if
+
+#if NDIM==3
+     if(sf_cluster_clump) then
+                               call timer('star - clusters','start')
+        call link_cbc_clusters
+     end if
+#endif
   endif
 
   !--------------------

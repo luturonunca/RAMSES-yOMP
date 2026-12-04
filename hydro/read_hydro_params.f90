@@ -114,7 +114,8 @@ subroutine read_hydro_params(nml_ok)
        & ,sf_cluster_sampling,sf_cluster_kernel,sf_cluster_mmin,sf_cluster_mmax &
        & ,sf_cluster_fcap,sf_cluster_mJref,sf_cluster_delta &
        & ,sf_cluster_eps_cl,sf_cluster_turb_index,sf_cluster_sigma_dex &
-       & ,sf_cluster_imf_s_th,sf_cluster_imf_avir_crit
+       & ,sf_cluster_imf_s_th,sf_cluster_imf_avir_crit &
+       & ,sf_cluster_clump,sf_cluster_clump_nthr,sf_cluster_clump_relevance,sf_cluster_window
 
   ! Sink-SMBH parameters
   namelist/smbh_params/agn,smbh,sink_AGN,bondi,drag,spin_bh,force_exact_mseed &
