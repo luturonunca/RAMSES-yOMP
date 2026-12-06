@@ -1931,7 +1931,8 @@ subroutine link_cbc_clusters
   ! Group CbC star particles into clusters by gas clumps (sf_cluster_clump).
   ! Called once per coarse step. The clump finder runs on the gas with its own
   ! threshold; young stars in the same clump join the oldest cluster still
-  ! open (born less than sf_cluster_window ago). Cluster ids are founder idp,
+  ! open (born less than sf_cluster_window ago). Only clusters founded since
+  ! the previous call join; existing clusters never merge. Cluster ids are founder idp,
   ! so the smallest id is the oldest cluster. The cluster mass (sum of member
   ! initial masses) is written to st_mcl_tp of the members that have not
   ! exploded yet, from which eta_sn is read at SN time. The clump alpha_vir
@@ -1951,6 +1952,8 @@ subroutine link_cbc_clusters
   real(dp)::density_threshold_save,relevance_threshold_save,saddle_threshold_save
   real(dp)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v,scale_msun,scale_myr
   real(dp)::current_time,window,tkeep,topen,tyoung
+  logical,save::first_link=.true.
+  real(dp),save::tlast                 ! time of the previous call
   real(dp),parameter::myr2s=3.1536000d+13
   integer::i,j,k,nloc,ioft,ntot_cl,nu,iu
   integer::itestcell,ind,grid,ipart,this_part,global_peak_id,peak_nr
@@ -1982,6 +1985,11 @@ subroutine link_cbc_clusters
   tkeep  = current_time - (t_sne+window)*scale_myr
   tyoung = current_time - t_sne*scale_myr
   topen  = current_time - window*scale_myr
+  ! After a (re)start no cluster counts as new: clusters that already exist never merge
+  if(first_link)then
+     tlast=current_time
+     first_link=.false.
+  endif
 
   !---------------------------------------------------------------------------
   ! Cluster registry: local stars younger than t_sne+window
@@ -2129,9 +2137,10 @@ subroutine link_cbc_clusters
   do iu=1,nu
      umap_loc(iu)=iu
   end do
+  ! Only clusters founded since the last call join; existing clusters never merge
   do j=1,nloc
-     if(ppeak(j)>0)then
-        iu=uidx(ioft+j)
+     iu=uidx(ioft+j)
+     if(ppeak(j)>0 .and. tbcl(iu)>=tlast)then
         umap_loc(iu)=min(umap_loc(iu),int(peak_u(ppeak(j))))
      endif
   end do
@@ -2165,6 +2174,8 @@ subroutine link_cbc_clusters
         endif
      endif
   end do
+
+  tlast=current_time
 
   ! Deallocate clump finder arrays, as clump_finder does without keep_alive
   deallocate(npeaks_per_cpu)
