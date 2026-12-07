@@ -2,14 +2,18 @@ module imf_commons
   use amr_parameters, only: dp
   implicit none
 
-  ! Lookup table: eta_sn(M_cl) and M_SNII(M_cl) via Chabrier + Weidner-Kroupa
-  ! Second index: high-mass slope column, 1 = Chabrier (chab_alpha),
-  ! 2 = top-heavy (sf_cluster_imf_s_th), assigned at birth from alpha_vir
+  ! Lookup table: eta_sn(M_cl,s) and M_SNII(M_cl,s) via Chabrier + Weidner-Kroupa
+  ! Second index: high-mass slope column, uniform in s between
+  ! min(s_floor_imf,s_th) and max(chab_alpha,s_th); read with eta_sn_cluster_s
   integer, parameter :: nimf = 200
-  real(dp) :: imf_mcl  (nimf)     ! cluster mass grid [Msun], log-spaced
-  real(dp) :: imf_eta  (nimf,2)   ! N_SN per Msun of stars formed
-  real(dp) :: imf_msnii(nimf,2)   ! average SN progenitor mass [Msun]
-  real(dp) :: imf_s    (2)        ! high-mass slope s (dN/dm ~ m^-s) of each column
+  integer,  parameter :: nimf_s = 27   ! slope columns, uniform in s
+  real(dp), parameter :: zsun_imf = 0.01345d0  ! solar metallicity for imf_slope_z (as in cooling_module)
+  real(dp), parameter :: s_floor_imf = 1.0d0   ! lowest slope (Chon et al. 2024, [Z/H]=-4)
+  real(dp) :: imf_mcl  (nimf)          ! cluster mass grid [Msun], log-spaced
+  real(dp) :: imf_eta  (nimf,nimf_s)   ! N_SN per Msun of stars formed
+  real(dp) :: imf_msnii(nimf,nimf_s)   ! average SN progenitor mass [Msun]
+  real(dp) :: imf_s    (nimf_s)        ! high-mass slope s (dN/dm ~ m^-s) of each column
+  real(dp) :: dsimf                    ! slope spacing of the columns
 
   ! Maximum clusters drawn from CMF per SF event (safety ceiling)
   integer, parameter :: max_clusters_per_event = 10000
@@ -145,13 +149,15 @@ contains
     real(dp), intent(in) :: mcl_min, mcl_max   ! cluster mass range [Msun]
     real(dp), intent(in) :: s_th               ! top-heavy high-mass slope
     integer :: i, itab
-    real(dp) :: mcl, mmax, nsn, mtot, msnii_tot, dlm, eta_lo, eta_hi
+    real(dp) :: mcl, mmax, nsn, mtot, msnii_tot, dlm, eta_lo, eta_hi, s_pr
 
     dlm = log(mcl_max / mcl_min) / dble(nimf - 1)
-    imf_s(1) = chab_alpha
-    imf_s(2) = s_th
+    dsimf = (max(chab_alpha, s_th) - min(s_floor_imf, s_th)) / dble(nimf_s - 1)
+    do itab = 1, nimf_s
+      imf_s(itab) = min(s_floor_imf, s_th) + dble(itab-1)*dsimf
+    enddo
 
-    do itab = 1, 2
+    do itab = 1, nimf_s
     do i = 1, nimf
       mcl  = mcl_min * exp(dble(i-1) * dlm)
       mmax = wk_mmax(mcl, imf_s(itab))
@@ -176,10 +182,13 @@ contains
     if(myid == 1) then
       write(*,*) '>>> CbC: IMF table initialized (Chabrier + Weidner-Kroupa)'
       write(*,'(A,2ES12.4)') '    M_cl range [Msun]        : ', mcl_min, mcl_max
+      write(*,'(A,2F6.3)')     '    high-mass slope range s  : ', imf_s(1), imf_s(nimf_s)
       do itab = 1, 2
-        call eta_sn_cluster(1.0d4, itab, eta_lo, mmax)
-        call eta_sn_cluster(1.0d6, itab, eta_hi, mmax)
-        write(*,'(A,F6.3)')    '    high-mass slope s        : ', imf_s(itab)
+        s_pr = chab_alpha
+        if(itab == 2) s_pr = s_th
+        call eta_sn_cluster_s(1.0d4, s_pr, eta_lo, mmax)
+        call eta_sn_cluster_s(1.0d6, s_pr, eta_hi, mmax)
+        write(*,'(A,F6.3)')    '    high-mass slope s        : ', s_pr
         write(*,'(A,ES12.4)')  '    eta_sn at M_cl=1e4 Msun  : ', eta_lo
         write(*,'(A,ES12.4)')  '    eta_sn at M_cl=1e6 Msun  : ', eta_hi
       enddo
@@ -188,7 +197,7 @@ contains
 
   !------------------------------------------------------------------
   ! Interpolate eta_sn and M_SNII for a given cluster mass [Msun]
-  ! in IMF column itab (1 = Chabrier, 2 = top-heavy).
+  ! in IMF column itab (slope imf_s(itab)).
   !------------------------------------------------------------------
   subroutine eta_sn_cluster(mcl, itab, eta, msnii)
     real(dp), intent(in)  :: mcl
@@ -211,6 +220,39 @@ contains
     eta   = imf_eta  (i,itab) + t*(imf_eta  (i+1,itab) - imf_eta  (i,itab))
     msnii = imf_msnii(i,itab) + t*(imf_msnii(i+1,itab) - imf_msnii(i,itab))
   end subroutine eta_sn_cluster
+
+  !------------------------------------------------------------------
+  ! eta_sn and M_SNII for cluster mass mcl [Msun] and slope s,
+  ! interpolated linearly in s between table columns. s<=0 (no slope
+  ! assigned, e.g. stars from the ICs) uses Chabrier.
+  !------------------------------------------------------------------
+  subroutine eta_sn_cluster_s(mcl, s, eta, msnii)
+    real(dp), intent(in)  :: mcl, s
+    real(dp), intent(out) :: eta, msnii
+    integer  :: k
+    real(dp) :: sl, t, eta1, eta2, ms1, ms2
+    sl = s
+    if(sl <= 0.0d0) sl = chab_alpha
+    sl = min(max(sl, imf_s(1)), imf_s(nimf_s))
+    k  = min(int((sl - imf_s(1))/dsimf) + 1, nimf_s - 1)
+    t  = (sl - imf_s(k)) / dsimf
+    call eta_sn_cluster(mcl, k,   eta1, ms1)
+    call eta_sn_cluster(mcl, k+1, eta2, ms2)
+    eta   = eta1 + t*(eta2 - eta1)
+    msnii = ms1  + t*(ms2  - ms1)
+  end subroutine eta_sn_cluster_s
+
+  !------------------------------------------------------------------
+  ! High-mass slope from gas metallicity (Chon et al. 2024, eq. 16),
+  ! capped at the Chabrier/Salpeter value and floored at s_floor_imf
+  !------------------------------------------------------------------
+  function imf_slope_z(z) result(s)
+    real(dp), intent(in) :: z
+    real(dp) :: s
+    s = s_floor_imf
+    if(z > 0.0d0) s = 2.3d0 + 0.33d0*log10(z/zsun_imf)
+    s = min(max(s, s_floor_imf), chab_alpha)
+  end function imf_slope_z
 
   !------------------------------------------------------------------
   ! Draw the parent cluster mass label of a SF event from the CMF

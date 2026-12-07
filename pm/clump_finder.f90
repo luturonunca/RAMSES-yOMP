@@ -2172,6 +2172,11 @@ subroutine link_cbc_clusters
         else
            st_avcl_tp(i)=-1d0
         endif
+        ! Clump alpha_vir IMF model: top-heavy slope only in bound clumps,
+        ! for stars that have not exploded yet; others keep Chabrier
+        if(sf_cluster_imf_avircl_crit>0d0 .and. tp(i)>=tyoung .and. &
+             st_avcl_tp(i)>0d0 .and. st_avcl_tp(i)<sf_cluster_imf_avircl_crit) &
+             st_imfs_tp(i)=sf_cluster_imf_s_th
      endif
   end do
 

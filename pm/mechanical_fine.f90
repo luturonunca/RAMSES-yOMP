@@ -54,7 +54,6 @@ subroutine mechanical_feedback_fine(ilevel,icount)
   real(dp),dimension(1:twotondim,1:2)::mdch8 ! SNe
   real(dp)::mejecta,Zejecta,Dejecta,mfrac_snII
   real(dp)::eta_sn_cbc_mech,msnii_mech,snII_freq_cbc
-  integer::itab
   real(dp)::snII_freq_noboost, M_SNII_var=0.0
   real(dp),parameter::msun2g=1.989d33
   real(dp),parameter::myr2s=3.1536000d+13
@@ -207,7 +206,7 @@ subroutine mechanical_feedback_fine(ilevel,icount)
   ! Loop over cpus
 !$omp parallel private(ip,ind_grid,ind_pos_cell,nSNe,mSNe,pSNe,nphSNe,mchSNe,mdchSNe,mZSNe,mZdSNe,igrid,npart1,npart2,ipart,next_part, &
 !$omp & x0,m8,mz8,mzd8,p8,n8,nph8,mch8,mdch8,ok,ind_son,ind,iskip,ind_cell,mejecta,nsnII_star,mass0,mass_t,mfrac_snII, &
-!$omp & Zejecta,Dejecta,Zejecta_chem_II_local,ZDejecta_chem_II_local,ivar,uvar,eta_sn_cbc_mech,msnii_mech,snII_freq_cbc,itab) firstprivate(M_SNII_var,ilun) reduction(+:nSNc,nsnII_tot) default(none) &
+!$omp & Zejecta,Dejecta,Zejecta_chem_II_local,ZDejecta_chem_II_local,ivar,uvar,eta_sn_cbc_mech,msnii_mech,snII_freq_cbc) firstprivate(M_SNII_var,ilun) reduction(+:nSNc,nsnII_tot) default(none) &
 #if NDUST > 0
 !$omp & reduction(+:dM_prod) &
 #else
@@ -263,14 +262,12 @@ subroutine mechanical_feedback_fine(ilevel,icount)
                  ! CbC: per-cluster SN frequency; falls back to global when inactive
                  snII_freq_cbc = snII_freq
                  if(sf_cluster_sampling) then
-                   itab = 1
-                   if(st_imfs_tp(ipart) == imf_s(2)) itab = 2
                    ! eta_sn from the parent cluster mass label; particles without
                    ! a label (e.g. from the ICs) fall back to their own mass
                    if(st_mcl_tp(ipart) > 0d0) then
-                     call eta_sn_cluster(st_mcl_tp(ipart), itab, eta_sn_cbc_mech, msnii_mech)
+                     call eta_sn_cluster_s(st_mcl_tp(ipart), st_imfs_tp(ipart), eta_sn_cbc_mech, msnii_mech)
                    else
-                     call eta_sn_cluster(mass0, itab, eta_sn_cbc_mech, msnii_mech)
+                     call eta_sn_cluster_s(mass0, st_imfs_tp(ipart), eta_sn_cbc_mech, msnii_mech)
                    endif
                    ! eta_sn_cbc_mech = imf_eta = N_SN/Msun (already a frequency).
                    ! Must NOT divide by M_SNII_var — that would make it ~10x too small,

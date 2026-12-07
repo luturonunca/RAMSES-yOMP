@@ -89,7 +89,6 @@ subroutine star_formation(ilevel)
   real(dp), allocatable :: cbc_mass_buf(:), cbc_Mjsun(:), cbc_xyz(:,:), cbc_uvw(:,:), cbc_zmet(:)
   real(dp), allocatable :: cbc_Msf(:), cbc_avir(:), cbc_imfs(:), cbc_mcl(:)
   real(dp) :: clid_cbc
-  integer  :: itab_cbc
   real(dp) :: eta_cbc_log, msnii_cbc_log
   integer,  dimension(IRandNumSize) :: localseed_saved
   real(dp), allocatable :: tmp_cluster_masses(:)
@@ -330,6 +329,19 @@ subroutine star_formation(ilevel)
        if(myid==1) write(*,*) 'sf_cluster_imf_avir_crit>0 requires sf_model=1 -- STOP'
        call clean_stop
     endif
+    if(count([sf_cluster_imf_zdep, sf_cluster_imf_avir_crit>0.0d0, &
+              sf_cluster_imf_avircl_crit>0.0d0]) > 1) then
+       if(myid==1) write(*,*) 'CbC IMF: choose one of sf_cluster_imf_zdep, _avir_crit, _avircl_crit -- STOP'
+       call clean_stop
+    endif
+    if(sf_cluster_imf_avircl_crit>0.0d0 .and. .not.sf_cluster_clump) then
+       if(myid==1) write(*,*) 'sf_cluster_imf_avircl_crit>0 requires sf_cluster_clump -- STOP'
+       call clean_stop
+    endif
+    if(sf_cluster_imf_zdep .and. .not.metal) then
+       if(myid==1) write(*,*) 'sf_cluster_imf_zdep requires metal=.true. -- STOP'
+       call clean_stop
+    endif
     allocate(tmp_cluster_masses(max_clusters_per_event))
     allocate(cbc_cell(ntot), cbc_igrid(ntot), cbc_norig(ntot), cbc_ncl(ntot))
     allocate(cbc_Mjsun(ntot), cbc_xyz(ntot,3), cbc_uvw(ntot,3), cbc_zmet(ntot))
@@ -392,12 +404,19 @@ subroutine star_formation(ilevel)
             cbc_ncl  (nevents_cbc) = n_cl_tmp
             cbc_Mjsun(nevents_cbc) = Mj_msun
             cbc_Msf  (nevents_cbc) = M_sf_msun
-            ! IMF high-mass slope fixed at birth by the parent cell alpha_vir
+            ! IMF high-mass slope at birth, one model per run: metallicity-dependent
+            ! (sf_cluster_imf_zdep), cell alpha_vir threshold, or constant s_th.
+            ! With sf_cluster_imf_avircl_crit>0 it is Chabrier here and set at the
+            ! first link to a gas clump (link_cbc_clusters)
             cbc_avir (nevents_cbc) = cbc_avir_buf(ind_cell(i))
             cbc_imfs (nevents_cbc) = chab_alpha
-            if(sf_cluster_imf_avir_crit <= 0.0d0 .or. &
-                 cbc_avir(nevents_cbc) < sf_cluster_imf_avir_crit) &
-                 cbc_imfs(nevents_cbc) = sf_cluster_imf_s_th
+            if(sf_cluster_imf_zdep) then
+               if(metal) cbc_imfs(nevents_cbc) = imf_slope_z(uold(ind_cell(i),imetal))
+            else if(sf_cluster_imf_avircl_crit <= 0.0d0 .and. &
+                 (sf_cluster_imf_avir_crit <= 0.0d0 .or. &
+                  cbc_avir(nevents_cbc) < sf_cluster_imf_avir_crit)) then
+               cbc_imfs(nevents_cbc) = sf_cluster_imf_s_th
+            endif
             ntot_cbc               = ntot_cbc + n_cl_tmp
             cbc_xyz(nevents_cbc,1) = (xg(ind_grid(i),1)+xc(ind,1)-skip_loc(1))*scale
             cbc_xyz(nevents_cbc,2) = (xg(ind_grid(i),2)+xc(ind,2)-skip_loc(2))*scale
@@ -822,9 +841,7 @@ subroutine star_formation(ilevel)
           enddo
           write(ilun,'(I10)',advance='no') typep(ind_part(1))%tag
           write(ilun,'(E24.12)',advance='no') cbc_Mjsun(iev)
-          itab_cbc = 1
-          if(cbc_imfs(iev) == imf_s(2)) itab_cbc = 2
-          call eta_sn_cluster(st_mcl_tp(ind_part(1)), itab_cbc, eta_cbc_log, msnii_cbc_log)
+          call eta_sn_cluster_s(st_mcl_tp(ind_part(1)), cbc_imfs(iev), eta_cbc_log, msnii_cbc_log)
           write(ilun,'(E24.12)',advance='no') cbc_avir(iev)
           write(ilun,'(E24.12)',advance='no') cbc_imfs(iev)
           write(ilun,'(E24.12)',advance='no') eta_cbc_log

@@ -230,7 +230,6 @@ subroutine feedbk(ind_grid,ind_part,ind_grid_part,ng,np,ilevel)
   real(dp)::dx,dx_loc,scale,birth_time,current_time
   real(dp)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v
   real(dp)::scale_msun,msnii_cbc,eta_cbc,ESN2
-  integer::itab
   ! Grid based arrays
   real(dp),dimension(1:nvector,1:ndim),save::x0
   integer ,dimension(1:nvector),save::ind_cell
@@ -400,12 +399,10 @@ subroutine feedbk(ind_grid,ind_part,ind_grid_part,ng,np,ilevel)
            eta_sn2   = eta_sn
            ESN2      = ESN
            if(sf_cluster_sampling) then
-             itab = 1
-             if(st_imfs_tp(ind_part(j)) == imf_s(2)) itab = 2
              if(st_mcl_tp(ind_part(j)) > 0d0) then
-               call eta_sn_cluster(st_mcl_tp(ind_part(j)), itab, eta_cbc, msnii_cbc)
+               call eta_sn_cluster_s(st_mcl_tp(ind_part(j)), st_imfs_tp(ind_part(j)), eta_cbc, msnii_cbc)
              else
-               call eta_sn_cluster(mp(ind_part(j))*scale_msun, itab, eta_cbc, msnii_cbc)
+               call eta_sn_cluster_s(mp(ind_part(j))*scale_msun, st_imfs_tp(ind_part(j)), eta_cbc, msnii_cbc)
              endif
              ! eta_cbc is N_SN/Msun: ejected mass fraction is N_SN times mean progenitor mass
              eta_sn2 = eta_cbc*msnii_cbc

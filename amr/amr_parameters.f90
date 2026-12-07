@@ -352,6 +352,8 @@ module amr_parameters
   real(dp)::sf_cluster_turb_index=0.5d0 ! Line-width-size index p in sigma(R)^2 ~ R^(2p), used to solve alpha_vir(R_char)=1 (lognormal kernel)
   real(dp)::sf_cluster_sigma_dex=0.5d0  ! Lognormal kernel width [dex, log10], fixed per HC08/PN02 CMF width (lognormal kernel)
   real(dp)::sf_cluster_imf_s_th=2.3d0   ! High-mass IMF slope s (dN/dm ~ m^-s) assigned at birth when alpha_vir < sf_cluster_imf_avir_crit (all clusters if crit<=0)
+  logical ::sf_cluster_imf_zdep=.false.       ! High-mass slope from gas metallicity at birth, Chon et al. (2024), capped at Chabrier
+  real(dp)::sf_cluster_imf_avircl_crit=0.0d0  ! Clump alpha_vir (2K/|W|) below which clusters get sf_cluster_imf_s_th, set at first link (<=0: off; needs sf_cluster_clump)
   real(dp)::sf_cluster_imf_avir_crit=0.0d0 ! Cell alpha_vir (2Ekin/|Egrav|) below which clusters get sf_cluster_imf_s_th, else Chabrier (<=0: constant s_th; >0 needs sf_model=1)
   logical ::sf_cluster_clump=.false.    ! Group CbC clusters by gas clumps (clump finder on gas, once per coarse step)
   real(dp)::sf_cluster_clump_nthr=1.0d1 ! Gas clump finder density threshold [H/cc]
