@@ -357,8 +357,8 @@ subroutine read_hydro_params(nml_ok)
      M_SNII=19.134730
      eta_sn=0.20913717
   else if(TRIM(star_imf).eq.'chabrier')then
-     ! 0.313706 is the mass fraction in stars >8 Msun with the IMF integrated from 0.5 Msun;
-     ! integrated from 0.08 Msun (single-object Chabrier03, 0.08-150 Msun) it is 0.2391, M_SNII=20.74
+     ! 0.313706 is the Chabrier03 mass fraction in stars >8 Msun integrated over 0.582-100 Msun
+     ! (same limits as the CbC IMF table in imf_commons); over 0.08-150 Msun it would be 0.2391
      M_SNII=10. !TODO
      eta_sn=0.313706  !TODO
   else if(TRIM(star_imf).ne.'')then

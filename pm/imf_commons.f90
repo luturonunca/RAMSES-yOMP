@@ -36,8 +36,9 @@ module imf_commons
   real(dp), allocatable :: cbc_avir_buf(:)
 
   ! Chabrier (2003) single-object IMF constants
-  real(dp), parameter :: mstar_low  = 0.08d0   ! IMF lower stellar mass limit [Msun]
-  real(dp), parameter :: mstar_high = 150.0d0  ! IMF upper stellar mass limit [Msun]
+  real(dp), parameter :: mstar_low  = 0.582d0  ! IMF lower limit [Msun]: with mstar_high=100 the fully sampled
+                                               ! Chabrier mass fraction >8 Msun is 0.3137 (eta_sn of Mochima/Kimm)
+  real(dp), parameter :: mstar_high = 100.0d0  ! IMF upper stellar mass limit [Msun]
   real(dp), parameter :: msn_thresh = 8.0d0    ! minimum SN progenitor mass [Msun]
   real(dp), parameter :: chab_mc    = 0.079d0  ! lognormal characteristic mass [Msun]
   real(dp), parameter :: chab_sig   = 0.69d0   ! lognormal sigma (in log10)
